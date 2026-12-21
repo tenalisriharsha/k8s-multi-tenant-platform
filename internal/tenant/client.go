@@ -165,23 +165,33 @@ func (c *Client) UpdateTenant(ctx context.Context, b Bundle) error {
 	}
 
 	currentRQ, err := c.kube.CoreV1().ResourceQuotas(ns).Get(ctx, b.ResourceQuota.Name, metav1.GetOptions{})
-	if err != nil {
+	if apierrors.IsNotFound(err) {
+		if _, err := c.kube.CoreV1().ResourceQuotas(ns).Create(ctx, b.ResourceQuota, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("create resource quota: %w", err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("get resource quota: %w", err)
-	}
-	currentRQ.Spec = b.ResourceQuota.Spec
-	currentRQ.Labels = b.ResourceQuota.Labels
-	if _, err := c.kube.CoreV1().ResourceQuotas(ns).Update(ctx, currentRQ, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update resource quota: %w", err)
+	} else {
+		currentRQ.Spec = b.ResourceQuota.Spec
+		currentRQ.Labels = b.ResourceQuota.Labels
+		if _, err := c.kube.CoreV1().ResourceQuotas(ns).Update(ctx, currentRQ, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update resource quota: %w", err)
+		}
 	}
 
 	currentLR, err := c.kube.CoreV1().LimitRanges(ns).Get(ctx, b.LimitRange.Name, metav1.GetOptions{})
-	if err != nil {
+	if apierrors.IsNotFound(err) {
+		if _, err := c.kube.CoreV1().LimitRanges(ns).Create(ctx, b.LimitRange, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("create limit range: %w", err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("get limit range: %w", err)
-	}
-	currentLR.Spec = b.LimitRange.Spec
-	currentLR.Labels = b.LimitRange.Labels
-	if _, err := c.kube.CoreV1().LimitRanges(ns).Update(ctx, currentLR, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update limit range: %w", err)
+	} else {
+		currentLR.Spec = b.LimitRange.Spec
+		currentLR.Labels = b.LimitRange.Labels
+		if _, err := c.kube.CoreV1().LimitRanges(ns).Update(ctx, currentLR, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update limit range: %w", err)
+		}
 	}
 
 	if err := c.reconcileNetworkPolicies(ctx, ns, b.NetworkPolicies); err != nil {
@@ -189,23 +199,33 @@ func (c *Client) UpdateTenant(ctx context.Context, b Bundle) error {
 	}
 
 	currentRole, err := c.kube.RbacV1().Roles(ns).Get(ctx, b.Role.Name, metav1.GetOptions{})
-	if err != nil {
+	if apierrors.IsNotFound(err) {
+		if _, err := c.kube.RbacV1().Roles(ns).Create(ctx, b.Role, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("create role: %w", err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("get role: %w", err)
-	}
-	currentRole.Rules = b.Role.Rules
-	currentRole.Labels = b.Role.Labels
-	if _, err := c.kube.RbacV1().Roles(ns).Update(ctx, currentRole, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update role: %w", err)
+	} else {
+		currentRole.Rules = b.Role.Rules
+		currentRole.Labels = b.Role.Labels
+		if _, err := c.kube.RbacV1().Roles(ns).Update(ctx, currentRole, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update role: %w", err)
+		}
 	}
 
 	currentRB, err := c.kube.RbacV1().RoleBindings(ns).Get(ctx, b.RoleBinding.Name, metav1.GetOptions{})
-	if err != nil {
+	if apierrors.IsNotFound(err) {
+		if _, err := c.kube.RbacV1().RoleBindings(ns).Create(ctx, b.RoleBinding, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("create role binding: %w", err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("get role binding: %w", err)
-	}
-	currentRB.Subjects = b.RoleBinding.Subjects
-	currentRB.Labels = b.RoleBinding.Labels
-	if _, err := c.kube.RbacV1().RoleBindings(ns).Update(ctx, currentRB, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update role binding: %w", err)
+	} else {
+		currentRB.Subjects = b.RoleBinding.Subjects
+		currentRB.Labels = b.RoleBinding.Labels
+		if _, err := c.kube.RbacV1().RoleBindings(ns).Update(ctx, currentRB, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf("update role binding: %w", err)
+		}
 	}
 
 	return nil
