@@ -34,6 +34,9 @@ func Validate(s Spec) error {
 	if err := validateQuantity("quota.maxPods", s.Quota.MaxPods); err != nil {
 		return err
 	}
+	if err := validateIntegerQuantity("quota.maxPods", s.Quota.MaxPods); err != nil {
+		return err
+	}
 
 	if err := validateQuantity("limitRange.defaultCPURequest", s.LimitRange.DefaultCPURequest); err != nil {
 		return err
@@ -91,6 +94,21 @@ func validateQuantity(field, value string) error {
 	}
 	if q.Sign() < 0 {
 		return fmt.Errorf("%s: invalid quantity %q: must not be negative", field, value)
+	}
+	return nil
+}
+
+// validateIntegerQuantity rejects fractional values such as "20.5" (stored
+// as "20500m"). The API server only enforces this for pods quota hard limits
+// at apply time, after the Namespace already exists, so it must be checked
+// here instead.
+func validateIntegerQuantity(field, value string) error {
+	q, err := resource.ParseQuantity(value)
+	if err != nil {
+		return fmt.Errorf("%s: invalid quantity %q: %w", field, value, err)
+	}
+	if q.MilliValue()%1000 != 0 {
+		return fmt.Errorf("%s: invalid quantity %q: must be a whole number", field, value)
 	}
 	return nil
 }
