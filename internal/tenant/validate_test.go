@@ -104,6 +104,51 @@ func TestValidate_QuotaQuantities(t *testing.T) {
 	}
 }
 
+func TestValidate_MaxPodsMustBeInteger(t *testing.T) {
+	t.Run("fractional value fails", func(t *testing.T) {
+		s := validSpec()
+		s.Quota.MaxPods = "20.5"
+		if err := Validate(s); err == nil {
+			t.Fatal("expected error for non-integer quota.maxPods (20.5), but it passed Validate() -- " +
+				"issue #12: a fractional pod count parses fine as a resource.Quantity but is rejected by " +
+				"the API server at apply time (spec.hard[pods]: must be an integer), after the namespace " +
+				"has already been created")
+		}
+	})
+
+	t.Run("sub-millicore-style fractional millivalue fails", func(t *testing.T) {
+		s := validSpec()
+		s.Quota.MaxPods = "20500m"
+		if err := Validate(s); err == nil {
+			t.Fatal("expected error for non-integer quota.maxPods (20500m), but it passed Validate() -- issue #12")
+		}
+	})
+
+	t.Run("integer value remains valid", func(t *testing.T) {
+		s := validSpec()
+		s.Quota.MaxPods = "20"
+		if err := Validate(s); err != nil {
+			t.Fatalf("expected integer quota.maxPods (20) to remain valid, got: %v", err)
+		}
+	})
+
+	t.Run("zero remains valid", func(t *testing.T) {
+		s := validSpec()
+		s.Quota.MaxPods = "0"
+		if err := Validate(s); err != nil {
+			t.Fatalf("expected zero quota.maxPods to remain valid, got: %v", err)
+		}
+	})
+
+	t.Run("integer expressed with exponent suffix remains valid", func(t *testing.T) {
+		s := validSpec()
+		s.Quota.MaxPods = "1000m"
+		if err := Validate(s); err != nil {
+			t.Fatalf("expected quota.maxPods 1000m (=1 pod) to remain valid, got: %v", err)
+		}
+	})
+}
+
 func TestValidate_LimitRangeQuantities(t *testing.T) {
 	fields := []struct {
 		name  string
