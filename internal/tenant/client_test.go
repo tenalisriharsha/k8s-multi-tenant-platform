@@ -372,6 +372,95 @@ func TestUpdateTenant_ReconcilesNetworkPolicies(t *testing.T) {
 	}
 }
 
+// TestUpdateTenant_RecreatesOutOfBandDeletedObjects pins down issue #13:
+// update already self-heals a missing NetworkPolicy by falling back to
+// Create (see TestUpdateTenant_ReconcilesNetworkPolicies and
+// reconcileNetworkPolicies), and the README documents update as reconciling
+// quota, limit range, and RBAC the same way. If any of those four objects is
+// deleted out-of-band (another admin, a crash mid-apply, manual cleanup),
+// update must recreate it and succeed, instead of failing forever on a
+// blind Get.
+func TestUpdateTenant_RecreatesOutOfBandDeletedObjects(t *testing.T) {
+	ctx := context.Background()
+
+	tests := []struct {
+		name   string
+		delete func(kube *fake.Clientset, ns string) error
+		verify func(kube *fake.Clientset, ns string) error
+	}{
+		{
+			name: "ResourceQuota",
+			delete: func(kube *fake.Clientset, ns string) error {
+				return kube.CoreV1().ResourceQuotas(ns).Delete(ctx, "tenant-quota", metav1.DeleteOptions{})
+			},
+			verify: func(kube *fake.Clientset, ns string) error {
+				_, err := kube.CoreV1().ResourceQuotas(ns).Get(ctx, "tenant-quota", metav1.GetOptions{})
+				return err
+			},
+		},
+		{
+			name: "LimitRange",
+			delete: func(kube *fake.Clientset, ns string) error {
+				return kube.CoreV1().LimitRanges(ns).Delete(ctx, "tenant-limits", metav1.DeleteOptions{})
+			},
+			verify: func(kube *fake.Clientset, ns string) error {
+				_, err := kube.CoreV1().LimitRanges(ns).Get(ctx, "tenant-limits", metav1.GetOptions{})
+				return err
+			},
+		},
+		{
+			name: "Role",
+			delete: func(kube *fake.Clientset, ns string) error {
+				return kube.RbacV1().Roles(ns).Delete(ctx, "tenant-admin", metav1.DeleteOptions{})
+			},
+			verify: func(kube *fake.Clientset, ns string) error {
+				_, err := kube.RbacV1().Roles(ns).Get(ctx, "tenant-admin", metav1.GetOptions{})
+				return err
+			},
+		},
+		{
+			name: "RoleBinding",
+			delete: func(kube *fake.Clientset, ns string) error {
+				return kube.RbacV1().RoleBindings(ns).Delete(ctx, "tenant-admin-binding", metav1.DeleteOptions{})
+			},
+			verify: func(kube *fake.Clientset, ns string) error {
+				_, err := kube.RbacV1().RoleBindings(ns).Get(ctx, "tenant-admin-binding", metav1.GetOptions{})
+				return err
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := validSpec()
+			spec.Name = "healing-corp-" + tc.name
+
+			kube := fake.NewSimpleClientset()
+			client := NewClient(kube)
+			if err := client.CreateTenant(ctx, Build(spec)); err != nil {
+				t.Fatalf("CreateTenant: %v", err)
+			}
+
+			if err := tc.delete(kube, spec.Name); err != nil {
+				t.Fatalf("seed deletion of %s: %v", tc.name, err)
+			}
+
+			// Any valid update (here, a quota bump) must still succeed and
+			// recreate the missing object, matching the self-healing
+			// behavior update already has for NetworkPolicies.
+			updated := spec
+			updated.Quota.CPURequest = "3"
+			if err := client.UpdateTenant(ctx, Build(updated)); err != nil {
+				t.Fatalf("UpdateTenant should recreate the missing %s and succeed, got error: %v", tc.name, err)
+			}
+
+			if err := tc.verify(kube, spec.Name); err != nil {
+				t.Fatalf("%s was not recreated by UpdateTenant: %v", tc.name, err)
+			}
+		})
+	}
+}
+
 func TestDiffTenant_NoDriftImmediatelyAfterCreate(t *testing.T) {
 	ctx := context.Background()
 	spec := validSpec()
