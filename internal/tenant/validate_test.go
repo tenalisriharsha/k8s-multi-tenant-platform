@@ -305,6 +305,62 @@ func TestValidate_AdminSubject(t *testing.T) {
 	})
 }
 
+func TestValidate_ServiceAccountAdminNameMustBeDNS1123Subdomain(t *testing.T) {
+	cases := []struct {
+		name    string
+		admin   string
+		wantErr bool
+	}{
+		{"valid simple", "ci-bot", false},
+		{"valid with dot", "ci.bot", false},
+		{"valid single char", "a", false},
+		{"underscore", "ci_bot", true},
+		{"underscore and uppercase", "Bad_Bot", true},
+		{"uppercase only", "CiBot", true},
+		{"leading hyphen", "-ci-bot", true},
+		{"trailing hyphen", "ci-bot-", true},
+		{"spaces", "ci bot", true},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := validSpec()
+			s.AdminSubject = AdminSubject{Kind: SubjectKindServiceAccount, Name: c.admin, Namespace: "default"}
+			err := Validate(s)
+			if c.wantErr && err == nil {
+				t.Fatalf("expected error for ServiceAccount admin name %q, but it passed Validate() -- "+
+					"issue #16: a ServiceAccount admin name the API server rejects (not a valid RFC 1123 "+
+					"subdomain) passes Validate() and --dry-run, then CreateTenant fails at the RoleBinding "+
+					"create step after already creating the namespace, quota, limit range, network policies, "+
+					"and role", c.admin)
+			}
+			if !c.wantErr && err != nil {
+				t.Fatalf("expected ServiceAccount admin name %q to remain valid, got: %v", c.admin, err)
+			}
+		})
+	}
+}
+
+func TestValidate_UserAndGroupAdminNamesStayUnrestricted(t *testing.T) {
+	t.Run("User name with underscore and uppercase remains valid", func(t *testing.T) {
+		s := validSpec()
+		s.AdminSubject = AdminSubject{Kind: SubjectKindUser, Name: "Alice_Admin"}
+		if err := Validate(s); err != nil {
+			t.Fatalf("expected User admin name with underscore/uppercase to remain valid "+
+				"(only ServiceAccount names are RFC 1123-restricted), got: %v", err)
+		}
+	})
+
+	t.Run("Group name with underscore and uppercase remains valid", func(t *testing.T) {
+		s := validSpec()
+		s.AdminSubject = AdminSubject{Kind: SubjectKindGroup, Name: "Platform_Admins"}
+		if err := Validate(s); err != nil {
+			t.Fatalf("expected Group admin name with underscore/uppercase to remain valid "+
+				"(only ServiceAccount names are RFC 1123-restricted), got: %v", err)
+		}
+	})
+}
+
 func TestValidate_AllowedNamespaces(t *testing.T) {
 	t.Run("nil list is valid (default isolation)", func(t *testing.T) {
 		s := validSpec()

@@ -2,13 +2,17 @@ package tenant
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // TestTenantLifecycle_EndToEnd exercises the full, documented tenantctl
@@ -880,5 +884,87 @@ func TestCreateTenant_PartialFailureLeavesNamespaceOnCluster(t *testing.T) {
 
 	if _, getErr := kube.CoreV1().Namespaces().Get(ctx, spec.Name, metav1.GetOptions{}); getErr != nil {
 		t.Fatalf("expected the pre-existing namespace to remain after the failed create, but Get failed: %v", getErr)
+	}
+}
+
+// TestCreateTenant_RollsBackNamespaceOnLaterFailure covers issue #16: an
+// input that passes Validate() and --dry-run (such as a ServiceAccount
+// admin name the API server rejects, or any other failure no validation
+// rule has caught yet) can still fail partway through CreateTenant, after
+// the namespace this call created already exists on the cluster. That
+// namespace must not be left behind as an unrecoverable half-built tenant.
+func TestCreateTenant_RollsBackNamespaceOnLaterFailure(t *testing.T) {
+	ctx := context.Background()
+	spec := validSpec()
+	bundle := Build(spec)
+
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("create", "rolebindings", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("rolebinding rejected by API server")
+	})
+
+	client := NewClient(kube)
+	err := client.CreateTenant(ctx, bundle)
+	if err == nil {
+		t.Fatal("expected CreateTenant to fail when the RoleBinding create fails")
+	}
+
+	if _, getErr := kube.CoreV1().Namespaces().Get(ctx, spec.Name, metav1.GetOptions{}); !apierrors.IsNotFound(getErr) {
+		t.Fatalf("expected CreateTenant to delete the namespace it just created after a later step failed "+
+			"(issue #16), but Get returned err=%v", getErr)
+	}
+}
+
+// TestCreateTenant_ReportsBothErrorsWhenRollbackDeleteAlsoFails covers the
+// suggested fix's requirement that if the cleanup delete itself fails, both
+// the original failure and the delete failure are reported, rather than
+// the delete failure masking the original cause.
+func TestCreateTenant_ReportsBothErrorsWhenRollbackDeleteAlsoFails(t *testing.T) {
+	ctx := context.Background()
+	spec := validSpec()
+	bundle := Build(spec)
+
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("create", "rolebindings", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("rolebinding rejected by API server")
+	})
+	kube.PrependReactor("delete", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("namespace finalizer blocked deletion")
+	})
+
+	client := NewClient(kube)
+	err := client.CreateTenant(ctx, bundle)
+	if err == nil {
+		t.Fatal("expected CreateTenant to fail")
+	}
+	if !strings.Contains(err.Error(), "rolebinding rejected by API server") {
+		t.Errorf("expected the original create failure to still be reported when rollback also fails, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "namespace finalizer blocked deletion") {
+		t.Errorf("expected the rollback delete failure to also be reported, got: %v", err)
+	}
+}
+
+// TestCreateTenant_AlreadyExists_DoesNotDeleteNamespace pins the acceptance
+// criterion that re-running create against an existing tenant still returns
+// "already exists" and deletes nothing, since the namespace in that case
+// was not created by this call.
+func TestCreateTenant_AlreadyExists_DoesNotDeleteNamespace(t *testing.T) {
+	ctx := context.Background()
+	spec := validSpec()
+	bundle := Build(spec)
+
+	kube := fake.NewSimpleClientset()
+	client := NewClient(kube)
+
+	if err := client.CreateTenant(ctx, bundle); err != nil {
+		t.Fatalf("first CreateTenant: %v", err)
+	}
+	if err := client.CreateTenant(ctx, bundle); err == nil {
+		t.Fatal("expected error re-creating an existing tenant")
+	}
+
+	if _, err := kube.CoreV1().Namespaces().Get(ctx, spec.Name, metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected the existing tenant's namespace to remain after a failed re-create, but Get failed: %v", err)
 	}
 }
