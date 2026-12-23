@@ -3,8 +3,10 @@ package tenant
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // nameRE mirrors the Kubernetes RFC 1123 label/namespace naming rule:
@@ -77,8 +79,13 @@ func Validate(s Spec) error {
 	if s.AdminSubject.Name == "" {
 		return fmt.Errorf("admin subject name must not be empty")
 	}
-	if s.AdminSubject.Kind == SubjectKindServiceAccount && s.AdminSubject.Namespace == "" {
-		return fmt.Errorf("admin subject namespace is required when kind is ServiceAccount")
+	if s.AdminSubject.Kind == SubjectKindServiceAccount {
+		if s.AdminSubject.Namespace == "" {
+			return fmt.Errorf("admin subject namespace is required when kind is ServiceAccount")
+		}
+		if errs := validation.IsDNS1123Subdomain(s.AdminSubject.Name); len(errs) > 0 {
+			return fmt.Errorf("invalid admin subject name %q: %s", s.AdminSubject.Name, strings.Join(errs, "; "))
+		}
 	}
 
 	return nil

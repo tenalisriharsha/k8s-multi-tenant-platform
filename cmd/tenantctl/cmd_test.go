@@ -70,6 +70,18 @@ func TestGenerate_InvalidNameFailsBeforeRendering(t *testing.T) {
 	}
 }
 
+func TestGenerate_InvalidServiceAccountAdminNameFailsBeforeRendering(t *testing.T) {
+	out, err := runCmd(t, newGenerateCmd(),
+		"--name", "acme-corp", "--admin-kind", "ServiceAccount",
+		"--admin-namespace", "default", "--admin-name", "Bad_Bot")
+	if err == nil {
+		t.Fatal("expected a validation error for ServiceAccount admin name \"Bad_Bot\" -- issue #16")
+	}
+	if strings.Contains(out, "kind:") {
+		t.Errorf("expected no YAML to be rendered for an invalid spec, got:\n%s", out)
+	}
+}
+
 func TestGenerate_OutputFlagWritesFile(t *testing.T) {
 	dir := t.TempDir()
 	outPath := filepath.Join(dir, "bundle.yaml")
@@ -330,6 +342,19 @@ func TestUpdate_ValidatesSpecBeforeTouchingCluster(t *testing.T) {
 	}
 }
 
+func TestUpdate_InvalidServiceAccountAdminNameFailsBeforeTouchingCluster(t *testing.T) {
+	_, err := runCmd(t, newUpdateCmd(),
+		"--name", "acme-corp", "--admin-kind", "ServiceAccount",
+		"--admin-namespace", "default", "--admin-name", "ci_bot",
+		"--kubeconfig", unreachableKubeconfig(t))
+	if err == nil {
+		t.Fatal("expected a validation error for ServiceAccount admin name \"ci_bot\" -- issue #16")
+	}
+	if strings.Contains(err.Error(), "kubeconfig") {
+		t.Errorf("expected validation to fail before the kubeconfig is even loaded, got: %v", err)
+	}
+}
+
 func TestUpdate_DryRunNeverContactsCluster(t *testing.T) {
 	// --dry-run must render and exit before newClientset is ever called, so
 	// an unreachable kubeconfig must not cause this to fail.
@@ -370,6 +395,19 @@ func TestCreate_DryRunNeverContactsCluster(t *testing.T) {
 	}
 	if !strings.Contains(out, "kind: Namespace") {
 		t.Errorf("expected the rendered bundle in dry-run output, got:\n%s", out)
+	}
+}
+
+func TestCreate_InvalidServiceAccountAdminNameFailsBeforeTouchingCluster(t *testing.T) {
+	_, err := runCmd(t, newCreateCmd(),
+		"--name", "acme-corp", "--admin-kind", "ServiceAccount",
+		"--admin-namespace", "default", "--admin-name", "Bad_Bot",
+		"--kubeconfig", unreachableKubeconfig(t))
+	if err == nil {
+		t.Fatal("expected a validation error for ServiceAccount admin name \"Bad_Bot\" -- issue #16")
+	}
+	if strings.Contains(err.Error(), "kubeconfig") {
+		t.Errorf("expected validation to fail before the kubeconfig is even loaded, got: %v", err)
 	}
 }
 

@@ -118,24 +118,36 @@ func (c *Client) CreateTenant(ctx context.Context, b Bundle) error {
 	}
 
 	if _, err := c.kube.CoreV1().ResourceQuotas(ns).Create(ctx, b.ResourceQuota, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("create resource quota: %w", err)
+		return c.rollbackNamespace(ctx, ns, fmt.Errorf("create resource quota: %w", err))
 	}
 	if _, err := c.kube.CoreV1().LimitRanges(ns).Create(ctx, b.LimitRange, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("create limit range: %w", err)
+		return c.rollbackNamespace(ctx, ns, fmt.Errorf("create limit range: %w", err))
 	}
 	for _, np := range b.NetworkPolicies {
 		if _, err := c.kube.NetworkingV1().NetworkPolicies(ns).Create(ctx, np, metav1.CreateOptions{}); err != nil {
-			return fmt.Errorf("create network policy %q: %w", np.Name, err)
+			return c.rollbackNamespace(ctx, ns, fmt.Errorf("create network policy %q: %w", np.Name, err))
 		}
 	}
 	if _, err := c.kube.RbacV1().Roles(ns).Create(ctx, b.Role, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("create role: %w", err)
+		return c.rollbackNamespace(ctx, ns, fmt.Errorf("create role: %w", err))
 	}
 	if _, err := c.kube.RbacV1().RoleBindings(ns).Create(ctx, b.RoleBinding, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("create role binding: %w", err)
+		return c.rollbackNamespace(ctx, ns, fmt.Errorf("create role binding: %w", err))
 	}
 
 	return nil
+}
+
+// rollbackNamespace deletes the namespace this CreateTenant call just
+// created, after a later step in the bundle failed to apply. It returns
+// origErr so the caller's failure is always reported, joined with the
+// delete's own error if that also fails, so a rollback failure never masks
+// the original cause.
+func (c *Client) rollbackNamespace(ctx context.Context, ns string, origErr error) error {
+	if err := c.kube.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{}); err != nil {
+		return fmt.Errorf("%w (additionally, rollback of namespace %q failed: %v)", origErr, ns, err)
+	}
+	return origErr
 }
 
 // UpdateTenant reconciles an existing tenant's namespace labels (e.g. its
